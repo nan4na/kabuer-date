@@ -1,6 +1,12 @@
 # EDINETコードリスト（金融庁）から company-jp.json を作り直す。中身が変わったときだけ version を上げる
 # 使い方：python3 make_company_jp.py Edinetcode.zip
-import csv, io, json, sys, zipfile, datetime
+import csv, io, json, re, sys, zipfile, datetime, unicodedata
+# 「株式会社」などを外し、全角英数を半角にする（アプリでの表示・検索用）
+def nm(t): return re.sub(r'\s+', ' ', unicodedata.normalize('NFKC', t).replace('株式会社', '')).strip()
+def kn(t):
+    t = re.sub(r'\s+', '', unicodedata.normalize('NFKC', t))
+    for w in ('カブシキガイシャ','カブシキカイシャ'): t = t.replace(w, '')
+    return t
 z = zipfile.ZipFile(sys.argv[1])
 name = [n for n in z.namelist() if n.lower().endswith('.csv')][0]
 text = z.read(name).decode('cp932')
@@ -14,7 +20,7 @@ for r in rows[2:]:
     code = r[col['証券コード']].strip()[:4]
     if not code:
         continue
-    out[code] = [code, r[col['提出者名']].strip(), r[col['提出者名（ヨミ）']].strip(), r[col['提出者業種']].strip(), r[col['決算日']].strip()]
+    out[code] = [code, nm(r[col['提出者名']]), kn(r[col['提出者名（ヨミ）']]), r[col['提出者業種']].strip(), r[col['決算日']].strip()]
 new = [out[k] for k in sorted(out)]
 old = json.load(open('company-jp.json'))
 if old.get('list') == new:
