@@ -1,6 +1,7 @@
 # EDINET（金融庁）の有価証券報告書の「株主に対する特典」から、上場会社の株主優待の内容を取り出す
-#  edinet/y-?.json      … 証券コードの先頭の文字ごと。{コード: [提出日, 書類の番号, 中身]}
-#                          中身は、文（文字列）と表（行の配列）を順に並べたもの。[]＝優待なし、0＝あるが内容は書類に書かれていない
+#  edinet/y-?.json      … 証券コードの先頭の文字ごと。{コード: [提出日, 書類の番号, 中身, 配当]}
+#                          配当は [決算期の年月, 1株あたりの年間の配当（円）, そのうち中間（円。なければ null）]。書類になければ null
+#                          中身は、文（文字列）と表（行の配列）を順に並べたもの。[]＝優待なし、0＝あるが内容は書類に書かれていない、null＝優待の欄がない
 #  edinet/y-state.json  … どの日まで調べたか・これから読む書類（途中で止まっても続きから）
 # 優待があるかは小さいCSVで見て、ある会社だけ表の形が残るファイルを読む。1件ごとに WAIT 秒あけ、1回に LIMIT 社まで（EDINETに負担をかけない）
 import csv, datetime as dt, html, io, json, os, re, sys, time, urllib.parse, zipfile
@@ -147,11 +148,27 @@ def get(doc, kind):
     b = E.get(DOC + doc + '?' + urllib.parse.urlencode({'type': kind, 'Subscription-Key': E.KEY})); time.sleep(WAIT)
     try: return zipfile.ZipFile(io.BytesIO(b))
     except Exception: return None
-def read(doc):
+def divs(R):   # 1株あたりの配当。種類株の行をよけるため、当期の行のうち文脈の名前がいちばん短いものを使う
+    def one(k):
+        L = sorted((r for r in R if r[0].endswith(':' + k) and r[2].startswith('CurrentYear')), key=lambda r: len(r[2]))
+        for r in L:
+            x = re.sub(r'[,円 ]', '', half(r[-1]))
+            if re.fullmatch(r'\d+(\.\d+)?', x): return float(x)
+            if x in ('－', '-', '―', '—', 'ー'): return 0.0 if k[0] == 'D' else None
+        return None
+    e = next((r[-1][:7] for r in R if r[0].endswith(':CurrentPeriodEndDateDEI')), ''); a = one('DividendPaidPerShareSummaryOfBusinessResults')
+    if a is None or not re.fullmatch(r'\d{4}-\d{2}', e): return None
+    m = one('InterimDividendPaidPerShareSummaryOfBusinessResults'); m = m if m is not None and m <= a else None
+    f = lambda x: int(x) if x is not None and x == int(x) else x
+    return [e, f(a), f(m)]
+def read(doc):   # (優待の中身, 配当)
     z = get(doc, 5)
     if not z: return None
-    v = next((r[-1] for m in z.namelist() if 'jpcrp' in m and m.endswith('.csv') for r in csv.reader(io.StringIO(z.read(m).decode('utf-16')), delimiter='\t') if r and TAG in r[0] and '特典' in r[-1]), None)
-    if v is None: return None
+    R = [r for m in z.namelist() if 'jpcrp' in m and m.endswith('.csv') for r in csv.reader(io.StringIO(z.read(m).decode('utf-16')), delimiter='\t') if len(r) > 2]
+    d = divs(R); v = next((r[-1] for r in R if TAG in r[0] and '特典' in r[-1]), None)
+    if v is None: return (None, d) if d else None
+    return yutai(doc, v), d
+def yutai(doc, v):
     t = half(v[v.find('株主に対する特典') + 8:]); s = bare(t)
     if not s or NONE.match(s): return []
     h = re.split(r'単元未満|定款', t)[0]
@@ -186,15 +203,18 @@ def main():
     for f in os.listdir('edinet'):
         m = re.fullmatch(r'y-(\w)\.json', f)
         if m: G[m[1]] = {c: v for c, v in (E.load('edinet/' + f, {}).get('list') or {}).items() if c in live}
-    for s, c, doc in sorted(wait.values(), reverse=True)[:LIMIT]:
+    def save():
+        for g, L in G.items(): E.dump(f'edinet/y-{g}.json', {'source': NOTE, 'list': dict(sorted(L.items()))})
+        lim = (E.TODAY - dt.timedelta(days=400)).isoformat()
+        E.dump('edinet/y-state.json', {'days': sorted(x for x in done if x >= lim), 'wait': sorted(wait.values())})
+    for n, (s, c, doc) in enumerate(sorted(wait.values(), reverse=True)[:LIMIT], 1):
         try: t = read(doc)
         except Exception as e: print('読めない', c, doc, type(e).__name__); t = None
         if t is None: ng += 1
-        else: ok += 1; G.setdefault(c[0].upper(), {})[c] = [s, doc, t]
+        else: ok += 1; G.setdefault(c[0].upper(), {})[c] = [s, doc, *t]
         del wait[c]
-    for g, L in G.items(): E.dump(f'edinet/y-{g}.json', {'source': NOTE, 'list': dict(sorted(L.items()))})
-    lim = (E.TODAY - dt.timedelta(days=400)).isoformat()
-    E.dump('edinet/y-state.json', {'days': sorted(x for x in done if x >= lim), 'wait': sorted(wait.values())})
+        if n % 25 == 0: save()   # 途中で止まっても、読んだ分は残す
+    save()
     A = [v for x in G.values() for v in x.values()]
-    print(f'読めた {ok}・欄がない {ng}・残り {len(wait)} / 全部で {len(A)}社（優待あり {sum(1 for v in A if v[2] != [])}社、内容なし {sum(1 for v in A if v[2] == 0)}社）')
+    print(f'読めた {ok}・欄がない {ng}・残り {len(wait)} / 全部で {len(A)}社（優待あり {sum(1 for v in A if v[2] not in ([], None))}社、内容なし {sum(1 for v in A if v[2] == 0)}社）')
 if __name__ == '__main__': main()
