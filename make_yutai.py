@@ -161,10 +161,40 @@ def divs(R):   # 1株あたりの配当。種類株の行をよけるため、�
     m = one('InterimDividendPaidPerShareSummaryOfBusinessResults'); m = m if m is not None and m <= a else None
     f = lambda x: int(x) if x is not None and x == int(x) else x
     return [e, f(a), f(m)]
-def read(doc):   # (優待の中身, 配当)
+# 上場している市場と公式サイト（銘柄の一覧で使う）
+#  edinet/co.json … {コード: [市場, 公式サイト]}。市場は p＝東証プライム s＝東証スタンダード g＝東証グロース n＝名古屋 f＝福岡 h＝札幌（東証に上場していない会社だけ）。分からなければ null
+OUTER = re.compile(r'pronexus|koukoku|kokoku|e-kanpo|kanpou|edinet|jpx\.co|tse\.or|yutai|nikkei\.|takara-print|tdnet|youtube|twitter|facebook|://x\.com|google|\.go\.jp|\.or\.jp|\.gov')
+URL = re.compile(r'(https?)://([A-Za-z0-9](?:[A-Za-z0-9\-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9\-]+)+)')
+def market(R):
+    tx = lambda k: ' '.join(re.sub(r'\s', '', half(r[-1])) for r in R if k in r[0])
+    for t in (tx('AssociationToWhichSecuritiesAreRegistered'), tx('IssuedSharesTotalNumberOfSharesEtc')):
+        for k, m in (('プライム', 'p'), ('スタンダード', 's'), ('グロース', 'g')):
+            if k in t and '東京' in t: return m
+        for k, m in (('名古屋', 'n'), ('福岡', 'f'), ('札幌', 'h')):
+            if k + '証券取引所' in t and '東京証券取引所' not in t: return m
+    return None
+def site(R):
+    hit = lambda x: next((m for m in URL.finditer(x) if not OUTER.search(m[0].lower())), None)
+    top = lambda m: (m[1] + '://' + re.sub(r'(\.(?:jp|com|net|biz|info|tokyo|group|co|inc|holdings|global|io|ai))[A-Za-z]*$', r'\1', m[2])).lower()
+    for r in R:   # 公告を載せるホームページの住所
+        if TAG in r[0]:
+            v = half(r[-1]); a = v.find('公告'); b = v.find('株主に対する特典')
+            m = hit(v[a if a >= 0 else 0:b if b > a else None])
+            if m: return top(m)
+    for r in R:   # なければ「当社ホームページ（https://…）」
+        v = half(r[-1])
+        for m in URL.finditer(v):
+            if re.search(r'当社(グループ)?の?(公式)?(ホームページ|ウェブサイト|ウエブサイト|Webサイト|WEBサイト|HP|サイト|コーポレートサイト)', v[max(0, m.start() - 24):m.start()]) and not OUTER.search(m[0].lower()): return top(m)
+    return None
+CO = {}
+def table(doc):
     z = get(doc, 5)
     if not z: return None
-    R = [r for m in z.namelist() if 'jpcrp' in m and m.endswith('.csv') for r in csv.reader(io.StringIO(z.read(m).decode('utf-16')), delimiter='\t') if len(r) > 2]
+    return [r for m in z.namelist() if 'jpcrp' in m and m.endswith('.csv') for r in csv.reader(io.StringIO(z.read(m).decode('utf-16')), delimiter='\t') if len(r) > 2]
+def read(doc, c):   # (優待の中身, 配当)
+    R = table(doc)
+    if R is None: return None
+    CO[c] = [market(R), site(R)]
     d = divs(R); v = next((r[-1] for r in R if TAG in r[0] and '特典' in r[-1]), None)
     if v is None: return (None, d) if d else None
     return yutai(doc, v), d
@@ -203,18 +233,26 @@ def main():
     for f in os.listdir('edinet'):
         m = re.fullmatch(r'y-(\w)\.json', f)
         if m: G[m[1]] = {c: v for c, v in (E.load('edinet/' + f, {}).get('list') or {}).items() if c in live}
+    CO.update({c: v for c, v in (E.load('edinet/co.json', {}).get('list') or {}).items() if c in live})
     def save():
+        E.dump('edinet/co.json', {'source': NOTE, 'list': dict(sorted(CO.items()))})
         for g, L in G.items(): E.dump(f'edinet/y-{g}.json', {'source': NOTE, 'list': dict(sorted(L.items()))})
         lim = (E.TODAY - dt.timedelta(days=400)).isoformat()
         E.dump('edinet/y-state.json', {'days': sorted(x for x in done if x >= lim), 'wait': sorted(wait.values())})
     for n, (s, c, doc) in enumerate(sorted(wait.values(), reverse=True)[:LIMIT], 1):
-        try: t = read(doc)
+        try: t = read(doc, c)
         except Exception as e: print('読めない', c, doc, type(e).__name__); t = None
         if t is None: ng += 1
         else: ok += 1; G.setdefault(c[0].upper(), {})[c] = [s, doc, *t]
         del wait[c]
         if n % 25 == 0: save()   # 途中で止まっても、読んだ分は残す
-    save()
+    left = LIMIT - ok - ng; B = [(v[0], c, v[1]) for L in G.values() for c, v in L.items() if c not in CO]   # 市場と公式サイトを、まだ読んでいない会社
+    for n, (s, c, doc) in enumerate(sorted(B, reverse=True)[:max(left, 0)], 1):
+        try: R = table(doc)
+        except Exception as e: print('読めない', c, doc, type(e).__name__); R = None
+        if R is not None: CO[c] = [market(R), site(R)]
+        if n % 25 == 0: save()
+    save(); print(f'市場と公式サイト {len(CO)}社（市場なし {sum(1 for v in CO.values() if not v[0])}・サイトなし {sum(1 for v in CO.values() if not v[1])}）・残り {max(len(B) - max(left, 0), 0)}社')
     A = [v for x in G.values() for v in x.values()]
     print(f'読めた {ok}・欄がない {ng}・残り {len(wait)} / 全部で {len(A)}社（優待あり {sum(1 for v in A if v[2] not in ([], None))}社、内容なし {sum(1 for v in A if v[2] == 0)}社）')
 if __name__ == '__main__': main()

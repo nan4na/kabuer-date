@@ -21,10 +21,12 @@ jobs:
           YUTAI_LIMIT: "1000"
         timeout-minutes: 200
         run: python3 -u make_yutai.py
+      - name: 市場と公式サイトを会社の一覧に入れる
+        run: python3 make_company_jp.py && python3 make_version.py
       - name: 変わっていたら保存
         if: always()
         run: |
           git config user.name "kabuer"; git config user.email "kabuer@users.noreply.github.com"
           [ -d edinet ] || exit 0
-          git add edinet
-          git diff --cached --quiet || (git commit -m "株主優待を更新（EDINET）" && git pull --rebase && git push)
+          git add edinet company-jp.json version.json
+          git diff --cached --quiet || (git commit -m "配当・優待・市場を更新（EDINET）" && git pull --rebase && git push)
