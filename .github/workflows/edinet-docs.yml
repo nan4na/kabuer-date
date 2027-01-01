@@ -1,0 +1,26 @@
+# 平日の昼間、1時間ごとに、EDINET（金融庁）から上場会社の開示書類の一覧を取る
+# キーは Settings → Secrets and variables → Actions の EDINET_KEY に入れる
+name: 開示書類の更新（EDINET）
+on:
+  schedule:
+    - cron: '13 0-9 * * 1-5'   # 平日 9:13〜18:13（日本時間）
+  workflow_dispatch: {}
+permissions:
+  contents: write
+concurrency: edinet-docs
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: 書類の一覧を作る
+        env:
+          EDINET_KEY: ${{ secrets.EDINET_KEY }}
+        run: python3 make_edinet.py
+      - name: 変わっていたら保存
+        run: |
+          git config user.name "kabuer"; git config user.email "kabuer@users.noreply.github.com"
+          [ -d edinet ] || exit 0
+          git add edinet
+          git diff --cached --quiet || (git commit -m "開示書類を更新（EDINET）" && git pull --rebase && git push)
