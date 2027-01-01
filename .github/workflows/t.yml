@@ -1,0 +1,13 @@
+name: test
+on: {push: {branches: [yutai-test]}}
+permissions: {contents: write}
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env: {EDINET_KEY: "${{ secrets.EDINET_KEY }}"}
+        run: python3 -u t_mk.py
+      - run: |
+          git config user.name kabuer; git config user.email kabuer@users.noreply.github.com
+          git add t_mk.json && git commit -m "試験の結果 [skip ci]" && git push
