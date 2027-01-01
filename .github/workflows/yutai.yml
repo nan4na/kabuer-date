@@ -1,4 +1,4 @@
-# EDINET（金融庁）の有価証券報告書から、株主優待の内容を取り出す。全社を読み終わるまでは3時間ごとに500社ずつ、そのあとは新しい書類だけ
+# EDINET（金融庁）の有価証券報告書から、株主優待の内容を取り出す。全社を読み終わるまでは3時間ごとに1000社ずつ、そのあとは新しい書類だけ
 name: 株主優待の更新（EDINET）
 on:
   schedule:
@@ -13,10 +13,12 @@ jobs:
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main   # 待っていた回も、前の回が保存した続きから始める
       - name: 優待の内容を取り出す
         env:
           EDINET_KEY: ${{ secrets.EDINET_KEY }}
-          YUTAI_LIMIT: "500"
+          YUTAI_LIMIT: "1000"
         timeout-minutes: 200
         run: python3 -u make_yutai.py
       - name: 変わっていたら保存
