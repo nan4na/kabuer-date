@@ -1,4 +1,4 @@
-# EDINET（金融庁）の有価証券報告書から、株主優待の内容を取り出す。全社を読み終わるまでは3時間ごとに700社ずつ、そのあとは新しい書類だけ
+# EDINET（金融庁）の有価証券報告書から、株主優待の内容を取り出す。全社を読み終わるまでは3時間ごとに500社ずつ、そのあとは新しい書類だけ
 name: 株主優待の更新（EDINET）
 on:
   schedule:
@@ -10,14 +10,17 @@ concurrency: yutai
 jobs:
   update:
     runs-on: ubuntu-latest
-    timeout-minutes: 170
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
       - name: 優待の内容を取り出す
         env:
           EDINET_KEY: ${{ secrets.EDINET_KEY }}
+          YUTAI_LIMIT: "500"
+        timeout-minutes: 200
         run: python3 -u make_yutai.py
       - name: 変わっていたら保存
+        if: always()
         run: |
           git config user.name "kabuer"; git config user.email "kabuer@users.noreply.github.com"
           [ -d edinet ] || exit 0
