@@ -56,7 +56,7 @@ def rows(tb):
         r = []; i = 0
         for td in [c for c in tr['c'] if isinstance(c, dict) and c['t'] in ('td', 'th')]:
             while i in span and span[i][0] > 0: r.append(M + span[i][1]); span[i][0] -= 1; i += 1
-v = cell(td)
+            v = cell(td)
             for q in range(int(td['a'].get('colspan') or 1)):
                 r.append((H if q else '') + v); rs = int(td['a'].get('rowspan') or 1)
                 if rs > 1: span[i] = [rs - 1, v]
